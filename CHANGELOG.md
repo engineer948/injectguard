@@ -13,4 +13,12 @@ First standalone release, split out of the PC-PORT project (where it was `pc-por
 - `UntrustedText` / `escape_untrusted` sanitizer.
 - `injectguard` CLI with text/JSON output, `--fail-on`, `--quiet` and an agent `--hook` mode.
 - `secret.exfiltrate` also catches an indirect object ("send me the API key", "DM us the token").
+- Security hardening after a red-team pass: new rules (prompt leaking, jailbreak/safety override,
+  "from now on" re-programming, fake end-of-document markers, fake tool/system tags, markdown-image
+  and URL exfiltration, env dumps, off-screen CSS, directive rules in 9 more languages); decoded
+  rescans of entities, percent/`\u`/`\x` escapes, hex, short base64, markup inside words,
+  leetspeak, ROT13 and reversed text; more look-alike folding (math alphabets, circled letters,
+  small caps, combining marks); `\n` escapes count as word separators (JSON tool output).
+- Fewer false positives: "you are now a member", Android "developer mode" and similar.
+- Red-team corpora (`tests/data/`) and a deterministic fuzz test.
 - License: MIT (relicensed by the sole author from GPL-3.0-or-later).
