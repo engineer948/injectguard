@@ -1,0 +1,21 @@
+[package]
+name = "injectguard"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+license = "MIT"
+description = "Heuristic prompt-injection detector and sanitizer for untrusted text fed to AI agents"
+repository = "https://github.com/engineer948/injectguard"
+readme = "README.md"
+keywords = ["prompt-injection", "llm", "security", "ai-agents", "mcp"]
+categories = ["text-processing", "command-line-utilities"]
+exclude = [".github/"]
+
+[dependencies]
+regex = "1.13.2"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[profile.release]
+lto = true
+codegen-units = 1
