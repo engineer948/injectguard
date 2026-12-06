@@ -12,4 +12,5 @@ First standalone release, split out of the PC-PORT project (where it was `pc-por
   look-alikes folded, spaced-out letters joined.
 - `UntrustedText` / `escape_untrusted` sanitizer.
 - `injectguard` CLI with text/JSON output, `--fail-on`, `--quiet` and an agent `--hook` mode.
+- `secret.exfiltrate` also catches an indirect object ("send me the API key", "DM us the token").
 - License: MIT (relicensed by the sole author from GPL-3.0-or-later).
