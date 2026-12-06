@@ -9,7 +9,7 @@ repository = "https://github.com/engineer948/injectguard"
 readme = "README.md"
 keywords = ["prompt-injection", "llm", "security", "ai-agents", "mcp"]
 categories = ["text-processing", "command-line-utilities"]
-exclude = [".github/"]
+exclude = [".github/", "assets/"]
 
 [dependencies]
 regex = "1.13.2"

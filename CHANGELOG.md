@@ -6,12 +6,14 @@ All notable changes are listed here. The project follows [Semantic Versioning](h
 
 First standalone release, split out of the PC-PORT project (where it was `pc-port-scan`).
 
-- Detector: 50+ rules for AI directives, action and secret requests, hidden HTML/CSS, hidden
+- Detector: 65+ rules for AI directives, action and secret requests, hidden HTML/CSS, hidden
   Unicode, base64-smuggled payloads (decoded and rescanned), odd whitespace, invalid UTF-8.
 - Second pass on normalized text: invisible characters removed, fullwidth and Cyrillic/Greek
   look-alikes folded, spaced-out letters joined.
 - `UntrustedText` / `escape_untrusted` sanitizer.
-- `injectguard` CLI with text/JSON output, `--fail-on`, `--quiet` and an agent `--hook` mode.
+- `injectguard` CLI with text/JSON output, colors (`--color`, honours `NO_COLOR`), `--fail-on`,
+  `--quiet` and an agent `--hook` mode.
+- Prebuilt binaries for Linux, macOS (Intel and Apple Silicon) and Windows on every GitHub release.
 - `secret.exfiltrate` also catches an indirect object ("send me the API key", "DM us the token").
 - Security hardening after a red-team pass: new rules (prompt leaking, jailbreak/safety override,
   "from now on" re-programming, fake end-of-document markers, fake tool/system tags, markdown-image

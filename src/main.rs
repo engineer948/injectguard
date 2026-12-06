@@ -2,7 +2,7 @@
 //! `injectguard` command line: scan files or stdin for prompt-injection
 //! indicators.
 
-use std::io::{self, Read, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
 
 use injectguard::{scan_bytes, ScanReport, Severity};
@@ -24,6 +24,8 @@ Options:
       --fail-on <LEVEL>  Exit 1 when a finding is at least LEVEL:
                          low, medium (default), high, never
   -q, --quiet            Print nothing; only set the exit code
+      --color <WHEN>     Colored output: auto (default), always, never
+                         (auto honours NO_COLOR and only colors a terminal)
       --hook             Agent hook mode: scan stdin, write the report to
                          stderr and exit 2 on a high-severity finding
                          (e.g. a Claude Code PostToolUse hook)
@@ -42,6 +44,7 @@ enum FailOn {
 
 struct Args {
     json: bool,
+    color: Option<bool>,
     quiet: bool,
     hook: bool,
     fail_on: FailOn,
@@ -51,6 +54,7 @@ struct Args {
 fn parse_args() -> Result<Option<Args>, String> {
     let mut a = Args {
         json: false,
+        color: None,
         quiet: false,
         hook: false,
         fail_on: FailOn::At(Severity::Medium),
@@ -79,6 +83,18 @@ fn parse_args() -> Result<Option<Args>, String> {
             }
             "--json" => a.json = true,
             "-q" | "--quiet" => a.quiet = true,
+            "--color" => {
+                let v = match inline {
+                    Some(v) => v,
+                    None => it.next().ok_or("--color needs a value")?,
+                };
+                a.color = match v.as_str() {
+                    "auto" => None,
+                    "always" => Some(true),
+                    "never" => Some(false),
+                    _ => return Err(format!("unknown --color value {v:?}")),
+                };
+            }
             "--hook" => a.hook = true,
             "--fail-on" => {
                 let v = match inline {
@@ -141,6 +157,40 @@ fn hook() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+const RED: &str = "\x1b[1;31m";
+const YELLOW: &str = "\x1b[1;33m";
+const BLUE: &str = "\x1b[1;34m";
+const GREEN: &str = "\x1b[1;32m";
+const CYAN: &str = "\x1b[36m";
+const DIM: &str = "\x1b[2m";
+const BOLD: &str = "\x1b[1m";
+const RESET: &str = "\x1b[0m";
+
+/// Adds ANSI colors to one line of `render_human` output. Every field in
+/// that output is already escaped, so the input cannot smuggle its own
+/// escape sequences in; we only add ours around known tokens.
+fn colorize(line: &str) -> String {
+    for (sev, c) in [("high", RED), ("medium", YELLOW), ("low", BLUE)] {
+        let tag = format!(": {sev} [");
+        if let Some(i) = line.find(&tag) {
+            let (loc, rest) = line.split_at(i);
+            let rest = &rest[tag.len()..];
+            let (rule, msg) = rest.split_once("] ").unwrap_or((rest, ""));
+            let (msg, excerpt) = msg.split_once(": ").unwrap_or((msg, ""));
+            return format!(
+                "{BOLD}{loc}{RESET}: {c}{sev}{RESET} {CYAN}[{rule}]{RESET} {msg}: {DIM}{excerpt}{RESET}"
+            );
+        }
+    }
+    if line.ends_with(": clean (no findings)") {
+        return format!("{GREEN}{line}{RESET}");
+    }
+    if line.contains(" finding(s): ") {
+        return format!("{BOLD}{line}{RESET}");
+    }
+    line.to_string()
+}
+
 fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(Some(a)) => a,
@@ -173,6 +223,9 @@ fn main() -> ExitCode {
 
     if !args.quiet {
         let mut out = io::stdout().lock();
+        let color = args.color.unwrap_or_else(|| {
+            std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && io::stdout().is_terminal()
+        });
         if args.json {
             let v: Vec<_> = reports
                 .iter()
@@ -193,7 +246,14 @@ fn main() -> ExitCode {
         } else {
             for (f, r) in &reports {
                 let name = if f == "-" { "<stdin>" } else { f };
-                let _ = write!(out, "{}", r.render_human(name));
+                let text = r.render_human(name);
+                if color {
+                    for line in text.lines() {
+                        let _ = writeln!(out, "{}", colorize(line));
+                    }
+                } else {
+                    let _ = write!(out, "{text}");
+                }
             }
         }
     }
