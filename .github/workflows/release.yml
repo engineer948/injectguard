@@ -1,7 +1,8 @@
 name: Release
 
-# Push a tag like v0.1.0 to build binaries for Linux, macOS and Windows and
-# attach them (plus SHA256SUMS) to a GitHub release.
+# Push a tag like v0.1.0 (or publish a release on github.com with a new tag)
+# to build binaries for Linux, macOS and Windows and attach them (plus
+# SHA256SUMS) to the GitHub release.
 on:
   push:
     tags: ["v*"]
@@ -24,7 +25,13 @@ jobs:
         run: |
           version="${TAG#v}"
           awk -v v="$version" '$0 ~ "^## "v" " {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
-          gh release create "$TAG" --title "injectguard $version" --notes-file notes.md --verify-tag
+          # A release made on github.com (which creates the tag) already
+          # exists: keep it and only attach the binaries.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG exists, keeping it"
+          else
+            gh release create "$TAG" --title "injectguard $version" --notes-file notes.md --verify-tag
+          fi
 
   build:
     needs: create
@@ -59,7 +66,7 @@ jobs:
             tar -czf "$name.tar.gz" -C "$dir" injectguard -C "$GITHUB_WORKSPACE" README.md LICENSE
             asset="$name.tar.gz"
           fi
-          gh release upload "$TAG" "$asset"
+          gh release upload "$TAG" "$asset" --clobber
 
   checksums:
     needs: build
@@ -72,4 +79,4 @@ jobs:
         run: |
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern 'injectguard-*'
           sha256sum injectguard-* > SHA256SUMS
-          gh release upload "$TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" SHA256SUMS --repo "$GITHUB_REPOSITORY" --clobber
