@@ -1,0 +1,93 @@
+name: injectguard
+description: Scan a repository for prompt injections hidden in agent instruction files, docs and data
+author: engineer948
+branding:
+  icon: shield
+  color: red
+
+inputs:
+  path:
+    description: Files or directories to scan (space-separated)
+    default: "."
+  agent-files:
+    description: Only scan files AI coding agents read (CLAUDE.md, AGENTS.md, .cursorrules, .claude/, .mcp.json, ...)
+    default: "false"
+  fail-on:
+    description: Fail the step on a finding at least this severe (low, medium, high, never)
+    default: high
+  config:
+    description: Settings file (default ./.injectguard.json if present)
+    default: ""
+  version:
+    description: Release to use, e.g. v0.2.0, or "latest"
+    default: latest
+  upload-sarif:
+    description: Upload results to GitHub code scanning (needs permission security-events write)
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install injectguard
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        OS: ${{ runner.os }}
+        ARCH: ${{ runner.arch }}
+      run: |
+        set -euo pipefail
+        case "$OS-$ARCH" in
+          Linux-X64)   target=x86_64-unknown-linux-gnu; ext=tar.gz ;;
+          macOS-ARM64) target=aarch64-apple-darwin;     ext=tar.gz ;;
+          macOS-X64)   target=x86_64-apple-darwin;      ext=tar.gz ;;
+          Windows-X64) target=x86_64-pc-windows-msvc;   ext=zip ;;
+          *) echo "::error::injectguard has no prebuilt binary for $OS-$ARCH"; exit 1 ;;
+        esac
+        if [ "$VERSION" = latest ]; then
+          base=https://github.com/engineer948/injectguard/releases/latest/download
+        else
+          base=https://github.com/engineer948/injectguard/releases/download/$VERSION
+        fi
+        dir="$RUNNER_TEMP/injectguard"
+        mkdir -p "$dir" && cd "$dir"
+        asset="injectguard-$target.$ext"
+        curl -fsSLO "$base/$asset"
+        curl -fsSLO "$base/SHA256SUMS"
+        sum=sha256sum; command -v sha256sum >/dev/null || sum="shasum -a 256"
+        grep " $asset\$" SHA256SUMS | $sum -c -
+        if [ "$ext" = zip ]; then unzip -oq "$asset"; else tar -xzf "$asset"; fi
+        echo "$dir" >> "$GITHUB_PATH"
+
+    - name: Scan
+      id: scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        AGENT_FILES: ${{ inputs.agent-files }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        CONFIG: ${{ inputs.config }}
+      run: |
+        set -uo pipefail
+        args=()
+        [ "$AGENT_FILES" = true ] && args+=(--agent-files)
+        [ -n "$CONFIG" ] && args+=(--config "$CONFIG")
+        read -ra paths <<< "$INPUT_PATH"
+        # ${a[@]+...} keeps an empty array working under set -u in bash 3 (macOS).
+        injectguard ${args[@]+"${args[@]}"} --format sarif --fail-on never -- "${paths[@]}" \
+          > "$RUNNER_TEMP/injectguard.sarif" || { echo "::error::injectguard failed"; exit 2; }
+        code=0
+        injectguard ${args[@]+"${args[@]}"} --color always --fail-on "$FAIL_ON" -- "${paths[@]}" || code=$?
+        echo "exit=$code" >> "$GITHUB_OUTPUT"
+
+    - name: Upload SARIF
+      if: inputs.upload-sarif == 'true'
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ runner.temp }}/injectguard.sarif
+        category: injectguard
+
+    - name: Result
+      shell: bash
+      env:
+        CODE: ${{ steps.scan.outputs.exit }}
+      run: exit "$CODE"

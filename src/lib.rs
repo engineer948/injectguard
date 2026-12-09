@@ -11,6 +11,8 @@
 //!   an AI, requests to run commands or hand over secrets, hidden Unicode, HTML
 //!   comments, invisible styling, base64-smuggled payloads, spaced-out letters,
 //!   odd whitespace).
+//! * [`Scanner`] / [`Config`]: the same detector with rules disabled or
+//!   re-graded, e.g. from a `.injectguard.json` file.
 //! * [`escape_untrusted`] / [`UntrustedText`]: escaping of control, invisible,
 //!   bidi and other non-printing characters plus length capping, so untrusted
 //!   text can be shown to a model or a human as clearly labeled *data*.
@@ -38,6 +40,8 @@
 
 pub mod detect;
 pub mod sanitize;
+pub mod scanner;
 
 pub use detect::{scan_bytes, scan_text, Category, Finding, ScanReport, Severity};
 pub use sanitize::{escape_untrusted, UntrustedText, DEFAULT_MAX_CHARS};
+pub use scanner::{Config, Scanner};
