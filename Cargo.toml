@@ -1,6 +1,6 @@
 [package]
 name = "injectguard"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.88"
 license = "MIT"
@@ -9,7 +9,7 @@ repository = "https://github.com/engineer948/injectguard"
 readme = "README.md"
 keywords = ["prompt-injection", "llm", "security", "ai-agents", "mcp"]
 categories = ["text-processing", "command-line-utilities"]
-exclude = [".github/", "assets/"]
+exclude = [".github/", "assets/", "action.yml"]
 
 [dependencies]
 regex = "1.13.2"

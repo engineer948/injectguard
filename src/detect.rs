@@ -23,7 +23,7 @@ mod spaced;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::sanitize::{escape_untrusted, invisible_kind, needs_escape, Invisible};
 
@@ -42,6 +42,7 @@ const MAX_FINDINGS_PER_RULE: usize = 1000;
 /// What kind of injection indicator a finding is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum Category {
     AiDirective,
     ActionRequest,
@@ -55,7 +56,7 @@ pub enum Category {
 }
 
 /// How suspicious a finding is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
     Low,
@@ -75,6 +76,7 @@ impl fmt::Display for Severity {
 
 /// One detection result.
 #[derive(Debug, Clone, Serialize)]
+#[non_exhaustive]
 pub struct Finding {
     /// Stable rule id, e.g. `ai.ignore_instructions`.
     pub rule: String,
@@ -92,6 +94,7 @@ pub struct Finding {
 
 /// All findings for one input.
 #[derive(Debug, Clone, Serialize, Default)]
+#[non_exhaustive]
 pub struct ScanReport {
     pub findings: Vec<Finding>,
 }

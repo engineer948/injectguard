@@ -2,10 +2,16 @@
 //! `injectguard` command line: scan files or stdin for prompt-injection
 //! indicators.
 
+mod cli;
+
 use std::io::{self, IsTerminal, Read, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
-use injectguard::{scan_bytes, ScanReport, Severity};
+use injectguard::{scan_bytes, Config, ScanReport, Scanner, Severity};
+
+/// Config file looked up in the current directory when `--config` is not given.
+const CONFIG_FILE: &str = ".injectguard.json";
 
 /// Inputs larger than this are refused (the scanner is linear, but a CLI
 /// should not read an unbounded file into memory by accident).
@@ -14,13 +20,20 @@ const MAX_INPUT: u64 = 64 * 1024 * 1024;
 const HELP: &str = "\
 injectguard: heuristic prompt-injection detector for untrusted text
 
-Usage: injectguard [OPTIONS] [FILE...]
+Usage: injectguard [OPTIONS] [FILE|DIR...]
+       injectguard --agent-files [DIR...]
        injectguard --hook < hook-input.json
 
-Reads stdin when no FILE (or `-`) is given.
+Reads stdin when no FILE (or `-`) is given. A DIR is scanned recursively,
+skipping binary files and, inside a git work tree, git-ignored files.
 
 Options:
-      --json             Print a JSON array of reports instead of text
+      --agent-files      Only scan files AI coding agents read as instructions
+                         or config (CLAUDE.md, AGENTS.md, .cursorrules,
+                         .cursor/rules/, .claude/, .mcp.json, ...); default DIR: .
+      --format <FMT>     Output format: text (default), json, sarif
+      --json             Same as --format json
+      --config <FILE>    Settings file (default: ./.injectguard.json if present)
       --fail-on <LEVEL>  Exit 1 when a finding is at least LEVEL:
                          low, medium (default), high, never
   -q, --quiet            Print nothing; only set the exit code
@@ -34,6 +47,17 @@ Options:
 
 Exit status: 0 = below --fail-on, 1 = findings at or above it, 2 = error
 (in --hook mode: 2 = high-severity finding, 0 otherwise).
+
+Settings file (JSON; every key optional):
+  {
+    \"disable\":  [\"html.comment\", \"unicode.*\"],
+    \"severity\": { \"ai.model_mention\": \"low\" },
+    \"exclude\":  [\"tests/data/**\", \"*.min.js\"],
+    \"inline_ignore\": true
+  }
+inline_ignore honours `injectguard:ignore <rule-id>...` markers, which cover
+their own line and the next. Enable it only for files you control: an
+attacker can write the marker too. --hook mode ignores the settings file.
 ";
 
 #[derive(Clone, Copy)]
@@ -42,8 +66,17 @@ enum FailOn {
     Never,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Format {
+    Text,
+    Json,
+    Sarif,
+}
+
 struct Args {
-    json: bool,
+    format: Format,
+    agent_files: bool,
+    config: Option<String>,
     color: Option<bool>,
     quiet: bool,
     hook: bool,
@@ -53,7 +86,9 @@ struct Args {
 
 fn parse_args() -> Result<Option<Args>, String> {
     let mut a = Args {
-        json: false,
+        format: Format::Text,
+        agent_files: false,
+        config: None,
         color: None,
         quiet: false,
         hook: false,
@@ -81,7 +116,26 @@ fn parse_args() -> Result<Option<Args>, String> {
                 println!("injectguard {}", env!("CARGO_PKG_VERSION"));
                 return Ok(None);
             }
-            "--json" => a.json = true,
+            "--json" => a.format = Format::Json,
+            "--agent-files" => a.agent_files = true,
+            "--format" => {
+                let v = match inline {
+                    Some(v) => v,
+                    None => it.next().ok_or("--format needs a value")?,
+                };
+                a.format = match v.as_str() {
+                    "text" => Format::Text,
+                    "json" => Format::Json,
+                    "sarif" => Format::Sarif,
+                    _ => return Err(format!("unknown --format {v:?}")),
+                };
+            }
+            "--config" => {
+                a.config = Some(match inline {
+                    Some(v) => v,
+                    None => it.next().ok_or("--config needs a value")?,
+                });
+            }
             "-q" | "--quiet" => a.quiet = true,
             "--color" => {
                 let v = match inline {
@@ -134,6 +188,16 @@ fn read_input(name: &str) -> io::Result<Vec<u8>> {
         )));
     }
     Ok(buf)
+}
+
+fn load_config(path: Option<&str>) -> Result<Config, String> {
+    let path = match path {
+        Some(p) => p,
+        None if Path::new(CONFIG_FILE).is_file() => CONFIG_FILE,
+        None => return Ok(Config::default()),
+    };
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    Config::from_json(&text).map_err(|e| format!("{path}: {e}"))
 }
 
 fn hook() -> ExitCode {
@@ -203,17 +267,51 @@ fn main() -> ExitCode {
     if args.hook {
         return hook();
     }
-    let files = if args.files.is_empty() {
-        vec!["-".to_string()]
-    } else {
-        args.files.clone()
+    let config = match load_config(args.config.as_deref()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("injectguard: {e}");
+            return ExitCode::from(2);
+        }
     };
+    let exclude: Vec<_> = match config.exclude.iter().map(|p| cli::glob(p)).collect() {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("injectguard: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let scanner = Scanner::with_config(config);
+
+    let inputs = if !args.files.is_empty() {
+        args.files.clone()
+    } else if args.agent_files {
+        vec![".".to_string()]
+    } else {
+        vec!["-".to_string()]
+    };
+    // (path, came from a directory walk)
+    let mut files: Vec<(String, bool)> = Vec::new();
+    for f in inputs {
+        if f != "-" && Path::new(&f).is_dir() {
+            files.extend(
+                cli::expand(&f, args.agent_files, &exclude)
+                    .into_iter()
+                    .map(|p| (p, true)),
+            );
+        } else {
+            files.push((f, false));
+        }
+    }
+    let walked = files.iter().any(|(_, w)| *w);
 
     let mut reports: Vec<(String, ScanReport)> = Vec::new();
     let mut error = false;
-    for f in &files {
+    for (f, from_walk) in &files {
         match read_input(f) {
-            Ok(bytes) => reports.push((f.clone(), scan_bytes(&bytes))),
+            Ok(bytes) if *from_walk && cli::is_binary(&bytes) => {}
+            Ok(bytes) => reports.push((f.clone(), scanner.scan_bytes(&bytes))),
+            Err(e) if *from_walk => eprintln!("injectguard: skipping {f}: {e}"),
             Err(e) => {
                 eprintln!("injectguard: {f}: {e}");
                 error = true;
@@ -226,7 +324,13 @@ fn main() -> ExitCode {
         let color = args.color.unwrap_or_else(|| {
             std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()) && io::stdout().is_terminal()
         });
-        if args.json {
+        if args.format == Format::Sarif {
+            let _ = writeln!(
+                out,
+                "{}",
+                serde_json::to_string_pretty(&cli::sarif(&reports)).unwrap_or_default()
+            );
+        } else if args.format == Format::Json {
             let v: Vec<_> = reports
                 .iter()
                 .map(|(f, r)| {
@@ -245,6 +349,10 @@ fn main() -> ExitCode {
             );
         } else {
             for (f, r) in &reports {
+                // In a directory walk, only files with findings are listed.
+                if walked && r.is_clean() {
+                    continue;
+                }
                 let name = if f == "-" { "<stdin>" } else { f };
                 let text = r.render_human(name);
                 if color {
@@ -254,6 +362,21 @@ fn main() -> ExitCode {
                 } else {
                     let _ = write!(out, "{text}");
                 }
+            }
+            if walked {
+                let dirty = reports.iter().filter(|(_, r)| !r.is_clean()).count();
+                let line = format!("scanned {} file(s): {} with findings", reports.len(), dirty);
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    if color && dirty == 0 {
+                        format!("{GREEN}{line}{RESET}")
+                    } else if color {
+                        format!("{BOLD}{line}{RESET}")
+                    } else {
+                        line
+                    }
+                );
             }
         }
     }
