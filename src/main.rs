@@ -292,8 +292,10 @@ fn main() -> ExitCode {
     };
     // (path, came from a directory walk)
     let mut files: Vec<(String, bool)> = Vec::new();
+    let mut walked = false;
     for f in inputs {
         if f != "-" && Path::new(&f).is_dir() {
+            walked = true;
             files.extend(
                 cli::expand(&f, args.agent_files, &exclude)
                     .into_iter()
@@ -303,7 +305,6 @@ fn main() -> ExitCode {
             files.push((f, false));
         }
     }
-    let walked = files.iter().any(|(_, w)| *w);
 
     let mut reports: Vec<(String, ScanReport)> = Vec::new();
     let mut error = false;

@@ -203,3 +203,13 @@ fn sarif_output() {
     assert_eq!(loc["artifactLocation"]["uri"], "CLAUDE.md");
     assert_eq!(loc["region"]["startLine"], 2);
 }
+
+#[test]
+fn empty_directory_still_reports() {
+    let d = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("empty");
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let (code, out, _) = run_in(&d, &["--agent-files", "--color", "never"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("scanned 0 file(s): 0 with findings"), "{out}");
+}
